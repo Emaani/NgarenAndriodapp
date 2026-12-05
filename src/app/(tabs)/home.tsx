@@ -83,6 +83,7 @@ const ADMIN_ACTIONS: Action[] = [
   { icon: 'calendar-month-outline', label: 'action.calendar', route: '/calendar', tint: '#0EA5E9' },
   { icon: 'message-text-outline', label: 'action.messages', route: '/messaging', tint: '#F59E0B' },
   { icon: 'account-group-outline', label: 'action.teamUsers', route: '/users', tint: '#0284C7' },
+  { icon: 'radar', label: 'action.vetOps', route: '/vet-ops', tint: '#0F9B48' },
   { icon: 'clipboard-pulse-outline', label: 'action.vetCallouts', route: '/vet', tint: '#F59E0B' },
   { icon: 'shield-account-outline', label: 'action.serviceVetting', route: '/service-vetting', tint: '#0891B2' },
   { icon: 'card-account-details-outline', label: 'action.kyc', route: '/kyc-review', tint: '#7C3AED' },

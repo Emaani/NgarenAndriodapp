@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { colors, radius, shadow, spacing } from '@/theme';
 import { getVetProfile, formatDayLabel } from '@/data/vetProfiles';
@@ -8,16 +8,32 @@ import { notify } from '@/lib/toast';
 import { VetDayAvailability } from '@/data/types';
 import { useResource } from '@/data/hooks';
 import { useT } from '@/i18n';
-import { AppText, Button, EmptyState, GradientHeader, Icon, Screen, VetImpactDashboard } from '@/ui';
+import { formatUgx, responseLabel } from '@/lib/vetService';
+import { AppText, Button, EmptyState, GradientHeader, Icon, IconName, Screen, VET_BRAND, VetAvatar, VetBadges, VetImpactDashboard, VetStat } from '@/ui';
 
 // Real-time availability colours (Sep 3 2026 standup): green = open slots,
 // red = fully booked/committed. Green days are tappable to book directly.
 const AVAIL_GREEN = '#16A34A';
 const AVAIL_RED = '#EF4444';
 
-function initials(name: string): string {
-  const parts = name.replace(/^Dr\.?\s+/i, '').trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase();
+const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** "Mon–Sat" for consecutive days, else "Mon, Wed, Fri". */
+function dayRange(days?: string[]): string | null {
+  if (!days?.length) return null;
+  const idx = days.map((d) => WEEK.indexOf(d)).filter((i) => i >= 0).sort((a, b) => a - b);
+  if (idx.length === 7) return 'Every day';
+  const consecutive = idx.every((v, i) => i === 0 || v === idx[i - 1] + 1);
+  return consecutive && idx.length > 2 ? `${WEEK[idx[0]]}–${WEEK[idx[idx.length - 1]]}` : idx.map((i) => WEEK[i]).join(', ');
+}
+
+function serviceIcon(label: string): IconName {
+  const l = label.toLowerCase();
+  if (l.includes('vacc')) return 'needle';
+  if (l.includes('treat')) return 'medical-bag';
+  if (l.includes('stock')) return 'clipboard-list-outline';
+  if (l.includes('repro') || l.includes('breed')) return 'dna';
+  return 'comment-question-outline';
 }
 
 /** A single day tile: green when slots are open (tappable to book), red when
@@ -101,26 +117,17 @@ export default function VetProfileScreen() {
         }
       />
       <Screen contentStyle={{ paddingTop: spacing.md }}>
-        {/* Persona header */}
-        <View style={[{ backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.divider }, shadow[1]]}>
-          <View style={{ flexDirection: 'row', gap: spacing.md }}>
-            <View>
-              {vet.photo ? (
-                <Image source={{ uri: vet.photo }} style={{ width: 72, height: 72, borderRadius: radius.full }} />
-              ) : (
-                <View style={{ width: 72, height: 72, borderRadius: radius.full, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' }}>
-                  <AppText variant="headline" color={colors.primaryDark} style={{ fontWeight: '800' }}>
-                    {initials(vet.name)}
-                  </AppText>
-                </View>
-              )}
-              {vet.videoVisits ? (
-                <View style={{ position: 'absolute', right: -2, bottom: -2, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.onSurface, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.surface }}>
-                  <Icon name="video" size={13} color="#fff" />
-                </View>
-              ) : null}
+        {/* Brand header (Dec 2026): the vet's professional identity, verified by Ngaren. */}
+        <View style={[{ backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: vet.premium ? '#F3D9A4' : colors.divider }, shadow[1]]}>
+          <View style={{ height: 56, backgroundColor: vet.premium ? VET_BRAND.premiumTint : colors.primaryTint }} />
+          <View style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.md, marginTop: -44, gap: spacing.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing.md }}>
+              <VetAvatar name={vet.name} photo={vet.photo} size={88} accredited={vet.accredited} premium={vet.premium} />
+              <View style={{ flex: 1, paddingBottom: 4 }}>
+                <VetBadges accredited={vet.accredited} premium={vet.premium} />
+              </View>
             </View>
-            <View style={{ flex: 1, gap: 2 }}>
+            <View style={{ gap: 2 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap' }}>
                 <AppText variant="title" style={{ fontWeight: '800' }}>
                   {vet.name}
@@ -134,47 +141,60 @@ export default function VetProfileScreen() {
                 ) : null}
               </View>
               <AppText variant="body" color={colors.onSurfaceVariant}>
-                {vet.credentials ?? vet.specialty}
+                {[vet.credentials ?? vet.specialty, vet.clinic].filter(Boolean).join(' · ')}
               </AppText>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                <Icon name="star" size={15} color={colors.warning} />
-                <AppText variant="body" style={{ fontWeight: '700' }}>
-                  {vet.rating.toFixed(2)}
-                </AppText>
-                <AppText variant="body" color={colors.onSurfaceVariant}>
-                  · {vet.reviews} {t('common.reviews')}
-                </AppText>
-              </View>
             </View>
-          </View>
 
-          <View style={{ height: 1, backgroundColor: colors.divider, marginVertical: 2 }} />
-          {vet.videoVisits ? <PersonaLine icon="video" text={t('vp.videoVisits')} /> : null}
-          {vet.selfPay ? <PersonaLine icon="cash-multiple" text={t('vp.selfPay')} /> : null}
-          {vet.institution ? <PersonaLine icon="school-outline" text={vet.institution} /> : null}
-          <PersonaLine icon="stethoscope" text={`${vet.specialty}${vet.yearsExperience ? ` · ${t('vp.yrsExp', { yrs: vet.yearsExperience })}` : ''}`} />
-          {vet.tagline ? (
-            <AppText variant="caption" color={colors.onSurfaceVariant} style={{ marginTop: 2 }}>
-              {vet.tagline}
-            </AppText>
-          ) : null}
+            {/* Trust strip */}
+            <View style={{ flexDirection: 'row', backgroundColor: colors.background, borderRadius: radius.md, paddingVertical: spacing.sm }}>
+              <VetStat icon="star" value={vet.reviews > 0 ? vet.rating.toFixed(1) : '—'} label={vet.reviews > 0 ? t('vn.statReviews', { count: vet.reviews }) : t('vn.newOnNgaren')} />
+              <VetStat icon="check-decagram-outline" value={String(vet.jobsCompleted ?? 0)} label={t('vn.statVisits')} />
+              <VetStat icon="lightning-bolt" value={responseLabel(vet.responseMinutes) ?? '—'} label={t('vn.statResponse')} />
+              <VetStat icon="briefcase-outline" value={vet.yearsExperience ? `${vet.yearsExperience}` : '—'} label={t('vn.statYears')} />
+            </View>
+
+            {vet.bio || vet.tagline ? (
+              <AppText variant="body" color={colors.onSurface}>
+                {vet.bio ?? vet.tagline}
+              </AppText>
+            ) : null}
+            {vet.institution ? <PersonaLine icon="school-outline" text={vet.institution} /> : null}
+            {vet.workingDays?.length || vet.hours ? (
+              <PersonaLine icon="clock-outline" text={[dayRange(vet.workingDays), vet.hours].filter(Boolean).join(' · ')} />
+            ) : null}
+            {vet.priceFrom != null ? <PersonaLine icon="cash-multiple" text={t('vn.from', { price: formatUgx(vet.priceFrom) })} /> : null}
+            {vet.videoVisits ? <PersonaLine icon="video" text={t('vp.videoVisits')} /> : null}
+          </View>
         </View>
 
-        {/* Services offered (managed-health MVP categories) */}
+        {/* What Ngaren has checked. */}
+        {vet.accredited ? (
+          <View style={{ backgroundColor: colors.successTint, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.md, gap: spacing.xs }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+              <Icon name="shield-check" size={18} color={VET_BRAND.accredited} />
+              <AppText variant="body" color={VET_BRAND.accredited} style={{ fontWeight: '800' }}>
+                {t('vn.verifiedTitle')}
+              </AppText>
+            </View>
+            {[t('vn.verifiedLicence'), t('vn.verifiedIdentity'), t('vn.verifiedReports'), ...(vet.premium ? [t('vn.verifiedPremium')] : [])].map((line) => (
+              <View key={line} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                <Icon name="check" size={14} color={VET_BRAND.accredited} />
+                <AppText variant="caption" color={colors.onSurface}>{line}</AppText>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* Services offered */}
         <AppText variant="title" style={{ marginTop: spacing.lg, marginBottom: spacing.sm }}>
           {t('vp.servicesOffered')}
         </AppText>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {[
-            { label: t('vp.svStockTake'), icon: 'clipboard-list-outline' as const },
-            { label: t('vp.svVaccination'), icon: 'needle' as const },
-            { label: t('vp.svTreatment'), icon: 'medical-bag' as const },
-            { label: t('vp.svConsultation'), icon: 'comment-question-outline' as const },
-          ].map((sv) => (
-            <View key={sv.label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.mdMinus, paddingVertical: spacing.xs, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider }}>
-              <Icon name={sv.icon} size={15} color={colors.primary} />
+          {(vet.services?.length ? vet.services : [t('vp.svStockTake'), t('vp.svVaccination'), t('vp.svTreatment'), t('vp.svConsultation')]).map((label) => (
+            <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.mdMinus, paddingVertical: spacing.xs, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider }}>
+              <Icon name={serviceIcon(label)} size={15} color={colors.primary} />
               <AppText variant="caption" color={colors.onSurface} style={{ fontWeight: '600' }}>
-                {sv.label}
+                {label}
               </AppText>
             </View>
           ))}
@@ -207,8 +227,9 @@ export default function VetProfileScreen() {
         <VetImpactDashboard impact={vet.impact} />
 
         <Button
-          label={t('vp.requestAppt')}
+          label={t('vn.bookName', { name: vet.name.replace(/^Dr\.?\s+/i, 'Dr ') })}
           icon="calendar-check"
+          disabled={!vet.available}
           onPress={() => router.push(`/find-vet/request?vetId=${vet.id}` as never)}
           style={{ marginTop: spacing.lg }}
         />

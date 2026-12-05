@@ -675,9 +675,9 @@ export async function submitCalloutRequest(payload: CalloutRequestPayload): Prom
 }
 
 /** Update a call-out's status (vet accepts / declines / completes). No-op in mock mode. */
-export async function updateCalloutStatus(id: number, status: CalloutStatus): Promise<void> {
+export async function updateCalloutStatus(id: number, status: CalloutStatus, vetName?: string): Promise<void> {
   if (!isBackendConfigured()) {
-    if (isSupabaseConfigured()) await updateCalloutInSupabase(id, status);
+    if (isSupabaseConfigured()) await updateCalloutInSupabase(id, status, vetName);
     return;
   }
   await request<void>(`/api/ngaren/callouts/${id}`, {

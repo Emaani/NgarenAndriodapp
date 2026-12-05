@@ -13,6 +13,7 @@ import { NGAREN_SERVICES, serviceCode, serviceCodes } from '@/lib/serviceCodes';
 import { BOOKING_SLOTS } from '@/data/scheduleSlots';
 import { notify } from '@/lib/toast';
 import { formatDate } from '@/lib/date';
+import { uuidToId } from '@/lib/ids';
 import { sendLocalNotification } from '@/services/push';
 import { useAuth } from '@/services/auth';
 import { useResource } from '@/data/hooks';
@@ -300,6 +301,8 @@ export default function RequestCallout() {
       );
       // From Manage Records, go back there to see the record marked "Submitted to vet".
       if (chosenRecords.length) router.back();
+      // Straight into the live tracker, as a ride app does once a request is sent.
+      else if (bookingId) router.replace(`/vet-request/${uuidToId(bookingId)}?fresh=1` as never);
       else router.replace('/(tabs)/home');
     } catch {
       // Keep the form: the booking wasn't saved, so the farmer can retry.

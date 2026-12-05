@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { colors, radius, shadow, spacing } from '@/theme';
-import { getVetDirectory } from '@/data/vetDirectory';
+import { getBookableVets } from '@/data/vetNetwork';
 import { getPrimaryVetIds } from '@/data/primaryVets';
 import { getEnlistedVets } from '@/data/vetEnlistments';
 import { getProviderStatuses, ProviderStatus } from '@/data/localProviderStatus';
@@ -10,91 +10,98 @@ import { getNearbyRadiusKm, setNearbyRadiusKm, RADIUS_OPTIONS } from '@/data/vet
 import { getCalloutRequests } from '@/data/api';
 import { getUnratedCompleted } from '@/data/vetRatings';
 import { CalloutRequest, Vet } from '@/data/types';
+import { formatUgx, offersService, responseLabel, SERVICE_FILTERS, ServiceFilter, sortVets, VetSort } from '@/lib/vetService';
 import { useT } from '@/i18n';
-import { AppText, Button, EmptyState, GradientHeader, Icon, Screen, SearchBar } from '@/ui';
+import { AppText, Button, EmptyState, GradientHeader, Icon, IconName, Screen, SearchBar, VET_BRAND, VetAvatar, VetBadges, VetTrustLine } from '@/ui';
 
-function initials(name: string): string {
-  const parts = name.replace(/^Dr\.?\s+/i, '').trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase();
-}
+const SORTS: { key: VetSort; icon: IconName }[] = [
+  { key: 'recommended', icon: 'auto-fix' },
+  { key: 'nearest', icon: 'map-marker-distance' },
+  { key: 'rating', icon: 'star-outline' },
+  { key: 'available', icon: 'lightning-bolt-outline' },
+];
 
-function Tag({ icon, label }: { icon: 'video' | 'cash-multiple'; label: string }) {
+function Pill({ label, icon, active, onPress }: { label: string; icon?: IconName; active: boolean; onPress: () => void }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.background, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: 2, borderWidth: 1, borderColor: colors.divider }}>
-      <Icon name={icon} size={12} color={colors.onSurfaceVariant} />
-      <AppText variant="caption" color={colors.onSurfaceVariant} style={{ fontWeight: '600' }}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: spacing.mdMinus, paddingVertical: 7, borderRadius: radius.full, backgroundColor: active ? VET_BRAND.ink : colors.surface, borderWidth: 1, borderColor: active ? VET_BRAND.ink : colors.divider }}>
+      {icon ? <Icon name={icon} size={14} color={active ? '#fff' : colors.onSurfaceVariant} /> : null}
+      <AppText variant="caption" color={active ? '#fff' : colors.onSurface} style={{ fontWeight: '700' }}>
         {label}
       </AppText>
-    </View>
+    </Pressable>
   );
 }
 
-function VetCard({ vet, isPrimary, ctaLabel, onOpen, onRequest }: { vet: Vet; isPrimary?: boolean; ctaLabel?: string; onOpen: () => void; onRequest: () => void }) {
+function VetCard({ vet, isPrimary, onOpen, onBook }: { vet: Vet; isPrimary?: boolean; onOpen: () => void; onBook: () => void }) {
   const t = useT();
+  const services = (vet.services?.length ? vet.services : [vet.specialty]).slice(0, 3);
   return (
     <Pressable
       onPress={onOpen}
+      accessibilityLabel={t('vn.openProfile', { name: vet.name })}
       style={({ pressed }) => [
-        { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm, marginBottom: spacing.mdMinus, opacity: pressed ? 0.95 : 1, borderWidth: isPrimary ? 1 : 0, borderColor: '#FBBF24' },
+        { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.mdMinus, marginBottom: spacing.mdMinus, opacity: pressed ? 0.96 : 1, borderWidth: 1, borderColor: isPrimary ? '#FBBF24' : vet.premium ? '#F3D9A4' : colors.divider },
         shadow[1],
       ]}>
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
-        <View>
-          <View style={{ width: 56, height: 56, borderRadius: radius.full, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' }}>
-            <AppText variant="bodyLarge" color={colors.primaryDark} style={{ fontWeight: '800' }}>
-              {initials(vet.name)}
-            </AppText>
-          </View>
-          {vet.videoVisits ? (
-            <View style={{ position: 'absolute', right: -2, bottom: -2, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.onSurface, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.surface }}>
-              <Icon name="video" size={11} color="#fff" />
-            </View>
-          ) : null}
-        </View>
-        <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flexDirection: 'row', gap: spacing.mdMinus }}>
+        <VetAvatar name={vet.name} photo={vet.photo} size={60} accredited={vet.accredited} premium={vet.premium} />
+        <View style={{ flex: 1, gap: 3 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             {isPrimary ? <Icon name="star" size={14} color="#FBBF24" /> : null}
-            <AppText variant="bodyLarge" style={{ fontWeight: '700' }}>
+            <AppText variant="bodyLarge" style={{ fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>
               {vet.name}
             </AppText>
           </View>
-          <AppText variant="caption" color={colors.onSurfaceVariant}>
-            {vet.credentials ?? vet.specialty}
+          <AppText variant="caption" color={colors.onSurfaceVariant} numberOfLines={1}>
+            {[vet.credentials ?? vet.specialty, vet.clinic].filter(Boolean).join(' · ')}
           </AppText>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <Icon name="star" size={14} color={colors.warning} />
-            <AppText variant="caption" color={colors.onSurface} style={{ fontWeight: '600' }}>
-              {vet.rating.toFixed(2)}
-            </AppText>
-            <AppText variant="caption" color={colors.onSurfaceVariant}>
-              · {vet.reviews} {t('common.reviews')}
-            </AppText>
-          </View>
-        </View>
-        <View style={{ alignItems: 'flex-end', gap: 4 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-            {vet.distanceKm > 0 ? (
-              <>
-                <Icon name="map-marker" size={13} color={colors.onSurfaceVariant} />
-                <AppText variant="caption" color={colors.onSurfaceVariant}>
-                  {vet.distanceKm} km
-                </AppText>
-              </>
-            ) : null}
-          </View>
-          <AppText variant="caption" color={vet.available ? colors.success : colors.onSurfaceVariant} style={{ fontWeight: '600' }}>
-            {vet.available ? t('common.available') : t('common.busy')}
-          </AppText>
+          <VetBadges accredited={vet.accredited} premium={vet.premium} />
+          <VetTrustLine rating={vet.rating} reviews={vet.reviews} jobs={vet.jobsCompleted} responseMinutes={vet.responseMinutes} distanceKm={vet.distanceKm} />
         </View>
       </View>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-        {vet.videoVisits ? <Tag icon="video" label="Video visits" /> : null}
-        {vet.selfPay ? <Tag icon="cash-multiple" label="Self-pay" /> : null}
-        <View style={{ flex: 1 }} />
-        <Pressable onPress={onRequest} disabled={!vet.available} hitSlop={8} style={{ paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.full, backgroundColor: vet.available ? colors.primary : colors.divider }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+        {services.map((s) => (
+          <View key={s} style={{ backgroundColor: colors.background, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: 3 }}>
+            <AppText variant="caption" color={colors.onSurface} style={{ fontWeight: '600' }}>
+              {s}
+            </AppText>
+          </View>
+        ))}
+        {vet.videoVisits ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.background, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: 3 }}>
+            <Icon name="video-outline" size={12} color={colors.onSurfaceVariant} />
+            <AppText variant="caption" color={colors.onSurface} style={{ fontWeight: '600' }}>{t('vn.video')}</AppText>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.mdMinus }}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: vet.available ? colors.success : colors.onSurfaceVariant }} />
+        <View style={{ flex: 1 }}>
+          <AppText variant="caption" color={vet.available ? colors.success : colors.onSurfaceVariant} style={{ fontWeight: '700' }}>
+            {vet.available ? (vet.hours ? t('vn.availableHours', { hours: vet.hours }) : t('vn.availableNow')) : t('common.busy')}
+          </AppText>
+          {vet.priceFrom != null ? (
+            <AppText variant="caption" color={colors.onSurfaceVariant}>
+              {t('vn.from', { price: formatUgx(vet.priceFrom) })}
+            </AppText>
+          ) : null}
+        </View>
+        <Pressable
+          onPress={onBook}
+          disabled={!vet.available}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={t('vn.bookName', { name: vet.name })}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.full, backgroundColor: vet.available ? colors.primary : colors.divider, opacity: pressed ? 0.9 : 1 })}>
+          <Icon name="calendar-check" size={16} color={vet.available ? '#fff' : colors.onSurfaceVariant} />
           <AppText variant="body" color={vet.available ? '#fff' : colors.onSurfaceVariant} style={{ fontWeight: '700' }}>
-            {ctaLabel ?? t('findVet.request')}
+            {t('findVet.book')}
           </AppText>
         </Pressable>
       </View>
@@ -109,20 +116,24 @@ export default function FindVet() {
   const [primaryIds, setPrimaryIds] = useState<number[]>([]);
   const [enlisted, setEnlisted] = useState<Vet[]>([]);
   const [directory, setDirectory] = useState<Vet[]>([]);
+  const [loaded, setLoaded] = useState(false);
   // Admin vetting statuses — only Active providers are bookable (FR-ADM-01).
   const [providerStatuses, setProviderStatuses] = useState<Record<number, ProviderStatus>>({});
   // Configurable "near me" radius (Sep 12 2026): default 5 km, adjustable.
   const [radiusKm, setRadiusKm] = useState(5);
+  const [sort, setSort] = useState<VetSort>('recommended');
+  const [service, setService] = useState<ServiceFilter | null>(null);
   // Completed services still awaiting a rating (service-linked ratings).
   const [unrated, setUnrated] = useState<CalloutRequest[]>([]);
 
-  // Reload trusted + admin-enlisted vets whenever the screen refocuses.
   useFocusEffect(
     useCallback(() => {
       let active = true;
       getPrimaryVetIds().then((ids) => active && setPrimaryIds(ids));
       getEnlistedVets().then((list) => active && setEnlisted(list));
-      getVetDirectory().then((list) => active && setDirectory(list));
+      getBookableVets()
+        .then((list) => active && setDirectory(list))
+        .finally(() => active && setLoaded(true));
       getProviderStatuses().then((s) => active && setProviderStatuses(s));
       getNearbyRadiusKm().then((km) => active && setRadiusKm(km));
       getCalloutRequests()
@@ -140,53 +151,60 @@ export default function FindVet() {
     void setNearbyRadiusKm(km);
   };
 
-  // Admin-enlisted vets join the seeded pool — but only providers the admin has
-  // vetted as Active are bookable (FR-ADM-01). Enlisted providers default to
-  // Pending (hidden until approved); seeded demo providers default to Active.
+  // Admin-enlisted vets join the network — but only providers the admin has
+  // vetted as Active are bookable (FR-ADM-01).
   const pool = useMemo(() => {
     const enlistedIds = new Set(enlisted.map((e) => e.id));
     const statusOf = (id: number): ProviderStatus => providerStatuses[id] ?? (enlistedIds.has(id) ? 'pending' : 'active');
-    return [...enlisted, ...directory].filter((v) => statusOf(v.id) === 'active');
+    const seen = new Set<number>();
+    return [...enlisted, ...directory].filter((v) => statusOf(v.id) === 'active' && !seen.has(v.id) && !!seen.add(v.id));
   }, [enlisted, directory, providerStatuses]);
 
-  // Preferred vets are matched by the farmer's saved trusted list — booking is
-  // tied to their calendar availability (Sep 5 2026 standup). When the farmer
-  // has none, we fall back to "discover vets near me" (the proximity list).
   const primarySet = useMemo(() => new Set(primaryIds), [primaryIds]);
   const matches = useCallback(
     (v: Vet) => {
-      const q = query.toLowerCase();
-      return (
-        v.name.toLowerCase().includes(q) ||
-        v.clinic.toLowerCase().includes(q) ||
-        v.specialty.toLowerCase().includes(q)
-      );
+      const q = query.trim().toLowerCase();
+      const text = [v.name, v.clinic, v.specialty, ...(v.services ?? [])].join(' ').toLowerCase();
+      return (!q || text.includes(q)) && (!service || offersService(v, service));
     },
-    [query],
+    [query, service],
   );
 
   // Preferred vets: shown regardless of proximity (they're your chosen providers).
-  const preferred = useMemo(
-    () => pool.filter((v) => primarySet.has(v.id)).filter(matches).sort((a, b) => a.distanceKm - b.distanceKm),
-    [pool, primarySet, matches],
-  );
-  // Top-rated near you: nearby vets you haven't chosen yet, ranked by rating so
-  // new/highly-rated vets aren't sidelined (Sep 12 2026 standup).
-  const topRated = useMemo(
-    () =>
-      pool
-        .filter((v) => !primarySet.has(v.id))
-        .filter((v) => v.distanceKm <= radiusKm)
-        .filter(matches)
-        .sort((a, b) => (b.rating - a.rating) || (a.distanceKm - b.distanceKm)),
-    [pool, primarySet, matches, radiusKm],
+  const preferred = useMemo(() => sortVets(pool.filter((v) => primarySet.has(v.id)).filter(matches), sort), [pool, primarySet, matches, sort]);
+  const others = useMemo(
+    () => sortVets(pool.filter((v) => !primarySet.has(v.id)).filter((v) => v.distanceKm <= radiusKm).filter(matches), sort),
+    [pool, primarySet, matches, radiusKm, sort],
   );
 
-  const hasPreferred = preferred.length > 0;
+  // Live network strip: how many vets are ready, and the fastest typical reply.
+  const ready = pool.filter((v) => v.available);
+  const fastest = ready.map((v) => v.responseMinutes).filter((m): m is number => m != null).sort((a, b) => a - b)[0];
+  const accreditedCount = ready.filter((v) => v.accredited).length;
+
+  const openProfile = (v: Vet) => router.push(`/find-vet/${v.id}` as never);
+  const book = (v: Vet) => router.push(`/find-vet/request?vetId=${v.id}` as never);
+  const sectionTitle = t(`vn.sort.${sort}.title`);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <GradientHeader title={t('findVet.title')} subtitle={hasPreferred ? t('findVet.subtitlePreferred') : t('findVet.subtitleTopRated', { km: radiusKm })} showBack />
+      <GradientHeader title={t('findVet.title')} subtitle={t('vn.headerSub')} showBack>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: radius.full, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, alignSelf: 'flex-start' }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: loaded && ready.length ? '#86EFAC' : 'rgba(255,255,255,0.6)' }} />
+          <AppText variant="caption" color="#fff" style={{ fontWeight: '700' }}>
+            {!loaded
+              ? t('vn.connecting')
+              : ready.length === 0
+                ? t('vn.noneReady')
+                : [
+                    t(accreditedCount ? 'vn.readyAccredited' : 'vn.ready', { count: accreditedCount || ready.length }),
+                    fastest != null ? t('vn.fastest', { time: responseLabel(fastest) ?? '' }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+          </AppText>
+        </View>
+      </GradientHeader>
       <View style={{ padding: spacing.md, paddingBottom: 0 }}>
         <SearchBar value={query} onChangeText={setQuery} placeholder={t('findVet.search')} />
       </View>
@@ -208,20 +226,6 @@ export default function FindVet() {
             </AppText>
           </View>
           <Icon name="chevron-right" size={20} color={colors.error} />
-        </Pressable>
-
-        {/* Refer a vet to Ngaren for enlistment (spec 7). */}
-        <Pressable
-          onPress={() => router.push('/refer-vet' as never)}
-          style={({ pressed }) => [
-            { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.divider, opacity: pressed ? 0.92 : 1 },
-          ]}>
-          <Icon name="account-arrow-right-outline" size={22} color={colors.primary} />
-          <View style={{ flex: 1 }}>
-            <AppText variant="bodyLarge" style={{ fontWeight: '700' }}>{t('findVet.refer')}</AppText>
-            <AppText variant="caption" color={colors.onSurfaceVariant}>{t('findVet.referSub')}</AppText>
-          </View>
-          <Icon name="chevron-right" size={20} color={colors.onSurfaceVariant} />
         </Pressable>
 
         {/* Rate your recent visits — service-linked ratings (Sep 12 2026). */}
@@ -250,87 +254,86 @@ export default function FindVet() {
           </View>
         ) : null}
 
+        {/* Sort and service filters. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, paddingBottom: spacing.sm }}>
+          {SORTS.map((s) => (
+            <Pill key={s.key} icon={s.icon} label={t(`vn.sort.${s.key}`)} active={sort === s.key} onPress={() => setSort(s.key)} />
+          ))}
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, paddingBottom: spacing.sm }}>
+          <Pill label={t('vn.allServices')} active={!service} onPress={() => setService(null)} />
+          {SERVICE_FILTERS.map((s) => (
+            <Pill key={s} label={t(`vn.svc.${s}`)} active={service === s} onPress={() => setService(service === s ? null : s)} />
+          ))}
+        </ScrollView>
+
         {/* Configurable "near me" radius (Sep 12 2026). */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md, flexWrap: 'wrap' }}>
           <Icon name="map-marker-radius-outline" size={16} color={colors.onSurfaceVariant} />
           <AppText variant="caption" color={colors.onSurfaceVariant} style={{ marginRight: spacing.xs }}>
             {t('findVet.within')}
           </AppText>
-          {RADIUS_OPTIONS.map((km) => {
-            const active = radiusKm === km;
-            return (
-              <Pressable
-                key={km}
-                onPress={() => changeRadius(km)}
-                style={{ paddingHorizontal: spacing.mdMinus, paddingVertical: spacing.xs, borderRadius: radius.full, backgroundColor: active ? colors.primary : colors.surface, borderWidth: 1, borderColor: active ? colors.primary : colors.divider }}>
-                <AppText variant="caption" color={active ? '#fff' : colors.onSurfaceVariant} style={{ fontWeight: '600' }}>
-                  {km} km
-                </AppText>
-              </Pressable>
-            );
-          })}
+          {RADIUS_OPTIONS.map((km) => (
+            <Pill key={km} label={`${km} km`} active={radiusKm === km} onPress={() => changeRadius(km)} />
+          ))}
         </View>
 
         {/* Preferred vets first — booking opens their availability calendar. */}
-        {hasPreferred ? (
+        {preferred.length > 0 ? (
           <>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm }}>
               <Icon name="star" size={16} color="#FBBF24" />
               <AppText variant="title">{t('findVet.preferred')}</AppText>
             </View>
             {preferred.map((v) => (
-              <VetCard
-                key={v.id}
-                vet={v}
-                isPrimary
-                ctaLabel={t('findVet.book')}
-                onOpen={() => router.push(`/find-vet/${v.id}` as never)}
-                onRequest={() => router.push(`/find-vet/${v.id}` as never)}
-              />
+              <VetCard key={v.id} vet={v} isPrimary onOpen={() => openProfile(v)} onBook={() => openProfile(v)} />
             ))}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md, marginBottom: spacing.sm }}>
-              <Icon name="star-circle-outline" size={16} color={colors.primary} />
-              <AppText variant="title">{t('findVet.topRated')}</AppText>
-            </View>
           </>
-        ) : (
-          // Fallback: no preferred vet yet — guide the farmer to choose one.
-          <>
-            <View style={{ flexDirection: 'row', gap: spacing.sm, backgroundColor: colors.primaryTint, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md }}>
-              <Icon name="star-outline" size={20} color={colors.primary} />
-              <AppText variant="caption" color={colors.primaryDark} style={{ flex: 1 }}>
-                {t('findVet.noPreferred')}
-              </AppText>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm }}>
-              <Icon name="star-circle-outline" size={16} color={colors.primary} />
-              <AppText variant="title">{t('findVet.topRated')}</AppText>
-            </View>
-          </>
-        )}
+        ) : null}
 
-        {topRated.length === 0 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: preferred.length ? spacing.md : 0, marginBottom: spacing.sm }}>
+          <Icon name={SORTS.find((s) => s.key === sort)?.icon ?? 'auto-fix'} size={16} color={colors.primary} />
+          <AppText variant="title" style={{ flex: 1 }}>{sectionTitle}</AppText>
+          {loaded ? <AppText variant="caption" color={colors.onSurfaceVariant}>{t('vn.count', { count: others.length })}</AppText> : null}
+        </View>
+
+        {!loaded ? (
+          <View style={{ gap: spacing.mdMinus }}>
+            {[0, 1, 2].map((i) => (
+              <View key={i} style={{ height: 150, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, opacity: 0.7 }} />
+            ))}
+          </View>
+        ) : others.length === 0 ? (
           <EmptyState
             icon="map-marker-off-outline"
-            title={hasPreferred ? t('findVet.noneOtherTitle') : t('findVet.noneTitle')}
-            subtitle={`No ${hasPreferred ? 'other ' : ''}enlisted vets are within ${radiusKm} km right now. Widen the radius above, or request a call-out and we'll match you.`}
+            title={preferred.length ? t('findVet.noneOtherTitle') : t('findVet.noneTitle')}
+            subtitle={t('vn.noneSub', { km: radiusKm })}
           />
         ) : (
-          topRated.map((v) => (
-            <VetCard
-              key={v.id}
-              vet={v}
-              onOpen={() => router.push(`/find-vet/${v.id}` as never)}
-              onRequest={() => router.push(`/find-vet/request?vetId=${v.id}`)}
-            />
-          ))
+          others.map((v) => <VetCard key={v.id} vet={v} onOpen={() => openProfile(v)} onBook={() => book(v)} />)
         )}
-        <Button
-          label={t('findVet.requestCallout')}
-          icon="phone-outgoing"
-          onPress={() => router.push('/find-vet/request')}
-          style={{ marginTop: spacing.sm }}
-        />
+
+        {/* Ngaren match: the farmer can leave the choice to us. */}
+        <View style={[{ backgroundColor: VET_BRAND.ink, borderRadius: radius.lg, padding: spacing.md, marginTop: spacing.sm, gap: spacing.sm }, shadow[1]]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Icon name="lightning-bolt" size={20} color="#86EFAC" />
+            <AppText variant="bodyLarge" color="#fff" style={{ fontWeight: '800', flex: 1 }}>
+              {t('vn.matchTitle')}
+            </AppText>
+          </View>
+          <AppText variant="caption" color="rgba(255,255,255,0.85)">
+            {t('vn.matchSub')}
+          </AppText>
+          <Button label={t('findVet.requestCallout')} icon="phone-outgoing" onPress={() => router.push('/find-vet/request')} />
+        </View>
+
+        {/* Refer a vet to Ngaren for enlistment (spec 7). */}
+        <Pressable onPress={() => router.push('/refer-vet' as never)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingVertical: spacing.md }}>
+          <Icon name="account-arrow-right-outline" size={16} color={colors.primary} />
+          <AppText variant="body" color={colors.primary} style={{ fontWeight: '700' }}>
+            {t('findVet.refer')}
+          </AppText>
+        </Pressable>
       </Screen>
     </View>
   );

@@ -5,6 +5,8 @@ import * as Location from 'expo-location';
 import { colors, radius, shadow, spacing } from '@/theme';
 import { getCalloutRequests, updateCalloutStatus } from '@/data/api';
 import { addFollowUp, FollowUpKind } from '@/data/followUps';
+import { getPayoutEvents, getServiceReports, submitServiceReport } from '@/data/vetNetwork';
+import { formatUgx, payoutStatus, PayoutEvent, ServiceReport } from '@/lib/vetService';
 import { addLocalNotification } from '@/data/localNotifications';
 import { useResource } from '@/data/hooks';
 import { useAuth } from '@/services/auth';
@@ -52,6 +54,15 @@ export default function VetCallout() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { loading, isAuthenticated, canVet, user } = useAuth();
   const { data: requests, loading: loadingRequests } = useResource(() => getCalloutRequests(), []);
+  const { data: reports, reload: reloadReports } = useResource(getServiceReports, new Map<string, ServiceReport>());
+  const { data: payouts } = useResource(getPayoutEvents, new Map<string, PayoutEvent[]>());
+  // Post-visit service report (Dec 2026): findings, treatment/advice, follow-up.
+  const [repSheet, setRepSheet] = useState(false);
+  const [repFindings, setRepFindings] = useState('');
+  const [repTreatment, setRepTreatment] = useState('');
+  const [repFollowUp, setRepFollowUp] = useState<ServiceReport['followUp']>('none');
+  const [repNote, setRepNote] = useState('');
+  const [repBusy, setRepBusy] = useState(false);
 
   const req: CalloutRequest | undefined = requests.find((r) => r.id === Number(id));
   const [status, setStatus] = useState<CalloutStatus | null>(null);
@@ -116,10 +127,41 @@ export default function VetCallout() {
       ]
     : [];
 
+  const vetName = user?.fullName ?? user?.email ?? 'Vet';
+  const bookingKey = req.uuid ?? String(req.id);
+  const report = reports.get(bookingKey);
+  const payout = payoutStatus(report, payouts.get(bookingKey) ?? []);
+  const repValid = repFindings.trim().length >= 10 && !!repTreatment.trim() && (repFollowUp === 'none' || !!repNote.trim());
+
+  const fileReport = async () => {
+    if (!repValid || repBusy) return;
+    setRepBusy(true);
+    try {
+      await submitServiceReport({
+        bookingId: bookingKey,
+        vetUserId: user?.id ?? 'unknown',
+        vetName,
+        findings: repFindings.trim(),
+        treatment: repTreatment.trim(),
+        followUp: repFollowUp,
+        followUpNote: repFollowUp === 'none' ? undefined : repNote.trim(),
+        at: new Date().toISOString(),
+      });
+      setRepSheet(false);
+      reloadReports();
+      notify(tr('vn.rep.filedToast'));
+      // A follow-up in the report goes straight into the follow-up booking.
+      if (repFollowUp === 'recheck') setFuSheet(true);
+    } finally {
+      setRepBusy(false);
+    }
+  };
+
   const setAndSync = (next: CalloutStatus, toast: string) => {
     setStatus(next);
     notify(toast);
-    updateCalloutStatus(req.id, next).catch(() => {
+    if (next === 'completed' && !report) setRepSheet(true);
+    updateCalloutStatus(req.id, next, vetName).catch(() => {
       setStatus(null);
       notify(tr('vet.statusFailed'));
     });
@@ -132,7 +174,6 @@ export default function VetCallout() {
     if (!req || !fuDate) return;
     setFuBusy(true);
     try {
-      const vetName = user?.fullName ?? user?.email ?? 'Vet';
       await addFollowUp({
         aan: req.animal,
         animalLabel: req.animal,
@@ -326,10 +367,44 @@ export default function VetCallout() {
                 {tr('vc.completedNote')}
               </AppText>
             </View>
+            {/* Service report and payout (Ngaren Premium Vet Service). */}
+            {report ? (
+              <View style={[{ backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs, borderWidth: 1, borderColor: colors.divider }, shadow[1]]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                  <Icon name="file-document-check-outline" size={20} color={colors.success} />
+                  <AppText variant="body" style={{ fontWeight: '700', flex: 1 }}>{tr('vn.rep.filed')}</AppText>
+                  <ActionChip label={tr(`vn.pay.state.${payout.state}`)} variant={payout.state === 'paid' || payout.state === 'approved' ? 'success' : payout.state === 'held' ? 'error' : 'info'} />
+                </View>
+                <AppText variant="caption" color={colors.onSurfaceVariant}>{report.findings}</AppText>
+                {payout.amountUgx ? <AppText variant="caption" color={colors.onSurface} style={{ fontWeight: '700' }}>{formatUgx(payout.amountUgx)}</AppText> : null}
+                {payout.state === 'held' && payout.note ? <AppText variant="caption" color={colors.error}>{payout.note}</AppText> : null}
+              </View>
+            ) : (
+              <Button label={tr('vn.rep.file')} icon="file-document-edit-outline" onPress={() => setRepSheet(true)} />
+            )}
+            <Button label={tr('vn.pay.open')} icon="cash-fast" variant="outline" onPress={() => router.push('/vet-payouts' as never)} />
             <Button label={tr('vc.bookFollowUp')} icon="calendar-plus" variant="outline" onPress={() => setFuSheet(true)} />
           </View>
         ) : null}
       </Screen>
+
+      {/* Post-visit service report — required to release the payout. */}
+      <BottomSheet visible={repSheet} onClose={() => setRepSheet(false)} title={tr('vn.rep.title')}>
+        <AppText variant="caption" color={colors.onSurfaceVariant} style={{ marginBottom: spacing.sm }}>
+          {tr('vn.rep.intro', { animal: req.animal })}
+        </AppText>
+        <TextField label={tr('vn.rep.findings')} required value={repFindings} onChangeText={setRepFindings} placeholder={tr('vn.rep.findingsPh')} multiline />
+        <TextField label={tr('vn.rep.treatment')} required value={repTreatment} onChangeText={setRepTreatment} placeholder={tr('vn.rep.treatmentPh')} multiline />
+        <AppText variant="body" style={{ fontWeight: '600', marginBottom: spacing.xs }}>{tr('vn.rep.followUp')}</AppText>
+        <View style={{ flexDirection: 'row', gap: spacing.xs, marginBottom: spacing.sm }}>
+          {(['none', 'recheck', 'referral'] as ServiceReport['followUp'][]).map((k) => (
+            <Button key={k} label={tr(`vn.rep.fu.${k}`)} variant={repFollowUp === k ? 'primary' : 'outline'} onPress={() => setRepFollowUp(k)} style={{ flex: 1 }} />
+          ))}
+        </View>
+        {repFollowUp !== 'none' ? <TextField label={tr('vn.rep.followUpNote')} required value={repNote} onChangeText={setRepNote} placeholder={tr('vn.rep.followUpPh')} multiline /> : null}
+        <Button label={tr('vn.rep.submit')} icon="send-check-outline" loading={repBusy} disabled={!repValid || repBusy} onPress={fileReport} style={{ marginTop: spacing.sm }} />
+        <AppText variant="caption" color={colors.onSurfaceVariant} style={{ textAlign: 'center', marginTop: spacing.xs }}>{tr('vn.rep.payoutHint')}</AppText>
+      </BottomSheet>
 
       {/* Follow-up booking sheet — vaccination/treatment recheck for this AAN. */}
       <BottomSheet visible={fuSheet} onClose={() => setFuSheet(false)} title={tr('vc.bookFollowUp')}>

@@ -383,6 +383,22 @@ export interface Vet {
    * pin instead of a manually-typed distance). `distanceKm` is derived from it.
    */
   coordinates?: { lat: number; lng: number };
+  /** Brand profile (Dec 2026 vet network): credentials verified by Ngaren. */
+  accredited?: boolean;
+  /** Enrolled in Ngaren Premium Vet Service (early payouts). */
+  premium?: boolean;
+  /** Visits completed through Ngaren. */
+  jobsCompleted?: number;
+  /** Median minutes from booking to acceptance; undefined with no history. */
+  responseMinutes?: number | null;
+  /** Services the vet lists, e.g. Treatment, Vaccination. */
+  services?: string[];
+  /** Starting price in UGX, when the vet publishes one. */
+  priceFrom?: number | null;
+  /** Working days (Mon…Sun) and hours, e.g. "07:00–18:00". */
+  workingDays?: string[];
+  hours?: string | null;
+  bio?: string | null;
 }
 
 /** A single day in a vet's booking calendar. `appts === 0` means closed. */
@@ -453,6 +469,18 @@ export interface CalloutRequest {
   service?: CalloutService;
   /** AANs handed to the vet to complete or maintain. */
   records?: string[];
+  /** The booking's database id, for the shared vet-network records. */
+  uuid?: string;
+  /** The farmer cancelled it (status shows as declined). */
+  cancelled?: boolean;
+  /** When the booking was made (ISO), for SLA tracking. */
+  createdAtIso?: string;
+  /** The farmer (or admin) who made the booking. */
+  requesterId?: string;
+  /** The vet the booking is assigned to, once one is. */
+  vetUserId?: string;
+  /** The answering vet's name, as written on the booking. */
+  vetName?: string;
 }
 
 /** Services a farmer can request from a service provider (Oct 2026 Q&A). */

@@ -3,6 +3,7 @@ export { Icon, type IconName } from './Icon';
 export { CowGlyph } from './CowGlyph';
 export { VetImpactDashboard } from './VetImpactDashboard';
 export { VetSchedule } from './VetSchedule';
+export { VET_BRAND, VetAvatar, VetBadges, VetStat, VetTrustLine, vetInitials } from './VetBrand';
 export { SyncStatus } from './SyncStatus';
 export { Card } from './Card';
 export { ActionChip } from './Chip';

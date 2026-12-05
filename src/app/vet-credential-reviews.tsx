@@ -30,15 +30,23 @@ export default function VetCredentialReviews() {
   const items = profiles.filter((p) => p.status !== 'draft');
   const pendingCount = items.filter((p) => p.status === 'pending').length;
 
-  const approve = async (p: VetSelfProfile) => {
+  const approve = async (p: VetSelfProfile, premium: boolean) => {
     setBusy(p.vetId);
     const by = user?.fullName ?? user?.email ?? 'Admin';
-    await setVetProfileReview(p.vetId, 'approved', by);
-    await logAuditEvent({ type: 'other', title: `Vet approved — ${p.name}`, detail: `${p.specialty ?? ''} · ${p.credentials ?? ''} · by ${by}`, by });
+    // Shared with the vet's own phone and every farmer's Find a Vet.
+    await setVetProfileReview(p.vetId, 'approved', by, undefined, premium);
+    await logAuditEvent({ type: 'other', title: `Vet approved — ${p.name}`, detail: `${p.specialty ?? ''} · ${p.credentials ?? ''}${premium ? ' · Premium' : ''} · by ${by}`, by });
     setBusy(null);
-    notify(`${p.name} approved & activated`);
+    notify(premium ? `${p.name} approved into Premium Vet Service` : `${p.name} approved & activated`);
     reload();
   };
+
+  const confirmApprove = (p: VetSelfProfile) =>
+    Alert.alert('Approve vet', `Activate ${p.name} as a Ngaren Accredited vet?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Approve', onPress: () => void approve(p, false) },
+      { text: 'Approve + Premium', onPress: () => void approve(p, true) },
+    ]);
 
   const doReject = async (p: VetSelfProfile, reason: string) => {
     setBusy(p.vetId);
@@ -77,8 +85,16 @@ export default function VetCredentialReviews() {
                   <AppText variant="caption" color={colors.onSurfaceVariant}>{[p.clinic, p.city].filter(Boolean).join(' · ')}</AppText>
                   {p.submittedAt ? <AppText variant="caption" color={colors.onSurfaceVariant}>Submitted {formatDateTime(p.submittedAt)}</AppText> : null}
                 </View>
-                <ActionChip label={p.status} variant={statusVariant(p.status)} />
+                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <ActionChip label={p.status} variant={statusVariant(p.status)} />
+                  {p.premium ? <ActionChip label="Premium" variant="warning" dot={false} /> : null}
+                </View>
               </View>
+              {p.services?.length || p.priceFrom != null || p.hours ? (
+                <AppText variant="caption" color={colors.onSurface}>
+                  {[p.services?.join(', '), p.priceFrom != null ? `From UGX ${p.priceFrom}` : null, [p.workingDays?.join(' '), p.hours].filter(Boolean).join(' · ') || null].filter(Boolean).join('  ·  ')}
+                </AppText>
+              ) : null}
 
               {p.documents.length ? (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
@@ -95,7 +111,7 @@ export default function VetCredentialReviews() {
 
               {p.status === 'pending' ? (
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                  <Button label="Approve & activate" icon="check-decagram-outline" loading={busy === p.vetId} onPress={() => approve(p)} style={{ flex: 1 }} />
+                  <Button label="Approve & activate" icon="check-decagram-outline" loading={busy === p.vetId} onPress={() => confirmApprove(p)} style={{ flex: 1 }} />
                   <Button label="Request changes" variant="outline" onPress={() => reject(p)} style={{ flex: 1 }} />
                 </View>
               ) : p.status === 'rejected' && p.rejectionReason ? (

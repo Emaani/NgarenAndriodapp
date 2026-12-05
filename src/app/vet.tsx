@@ -50,6 +50,7 @@ const QUICK_ACTIONS: GridAction[] = [
   { label: 'action.stockTake', icon: 'clipboard-list-outline', route: '/stock-take', tint: '#F59E0B' },
   { label: 'action.followUps', icon: 'calendar-clock-outline', route: '/follow-ups', tint: '#16A34A' },
   { label: 'action.myVetProfile', icon: 'account-badge-outline', route: '/vet-credentials', tint: '#0891B2' },
+  { label: 'action.vetPayouts', icon: 'cash-fast', route: '/vet-payouts', tint: '#B7791F' },
 ];
 
 // Reports (Oct 2026 Q&A): the vet's intelligence centre — replaces the generic
@@ -277,7 +278,7 @@ export default function VetDashboard() {
 
   const setStatus = (id: number, status: CalloutStatus) => {
     setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-    updateCalloutStatus(id, status).catch(() => {
+    updateCalloutStatus(id, status, displayName).catch(() => {
       notify(t('vet.statusFailed'));
       loadRequests();
     });
@@ -365,6 +366,18 @@ export default function VetDashboard() {
             style={{ marginBottom: spacing.lg }}
           />
         )}
+
+        {/* Ngaren Premium Vet Service (Dec 2026): early payouts for accredited vets. */}
+        {myProfile?.status === 'approved' ? (
+          <NavBanner
+            icon={myProfile.premium ? 'star-four-points' : 'cash-fast'}
+            tint={myProfile.premium ? '#B7791F' : colors.primary}
+            title={myProfile.premium ? t('vn.dash.premiumTitle') : t('vn.dash.payoutsTitle')}
+            subtitle={myProfile.premium ? t('vn.dash.premiumSub') : t('vn.dash.payoutsSub')}
+            onPress={() => router.push('/vet-payouts' as never)}
+            style={{ marginBottom: spacing.lg }}
+          />
+        ) : null}
 
         {/* Quick actions (Oct 2026 standup): animal registration + service entry
             points on the vet side, with clear navigation. */}

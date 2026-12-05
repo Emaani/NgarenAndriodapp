@@ -25,6 +25,16 @@ describe('ELA advertising data', () => {
     expect(ela.lowBatteryPercent).toBeNull();
   });
 
+  it('reads a custom frame with no Flags structure, starting with Manufacturer Specific Data (ELA, Nov 2026)', () => {
+    // 10 FF 57 07 4E … : the advertisement begins at the Mfr-data length byte.
+    const noFlags = parseElaAdvertisement(new Uint8Array([...ngarenFrame(), 0, 0]));
+    expect(noFlags.manufacturerData).toHaveLength(1);
+    expect(findNgarenFrame(noFlags.manufacturerData[0])).toMatchObject({ aan: 'UG-1026-K7Q2MX', counter: 1234 });
+    // Same, with a 2-byte battery value appended inside the structure (length 0x12).
+    const withBattery = parseElaAdvertisement(new Uint8Array([0x12, ...ngarenFrame().slice(1), 0x0b, 0xcd]));
+    expect(findNgarenFrame(withBattery.manufacturerData[0])?.aan).toBe('UG-1026-K7Q2MX');
+  });
+
   it('reads the < 15 % alert in all three ELA formats', () => {
     expect(parseElaAdvertisement(new Uint8Array([0x05, 0xff, 0x57, 0x07, 0xf1, 12])).lowBatteryPercent).toBe(12);
     expect(parseElaAdvertisement(new Uint8Array([0x04, 0x16, 0x19, 0x2a, 9])).lowBatteryPercent).toBe(9);

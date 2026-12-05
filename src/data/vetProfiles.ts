@@ -16,6 +16,7 @@ import { getHealthRecords } from './clinical';
 import { getLocalHealthRecords } from './localHealth';
 import { findVet } from './vetDirectory';
 import { getEnlistedVetById } from './vetEnlistments';
+import { getBookableVets } from './vetNetwork';
 import { Vet, VetDayAvailability, VetImpact, VetProfile } from './types';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -27,16 +28,17 @@ export function formatDayLabel(iso: string): { weekday: string; day: string } {
 }
 
 /** A ~10-day rolling booking calendar. Sundays are closed (0 appts). */
-function buildAvailability(seed: number, video: boolean): VetDayAvailability[] {
+function buildAvailability(seed: number, video: boolean, workingDays?: string[]): VetDayAvailability[] {
   const days: VetDayAvailability[] = [];
   const start = new Date();
   for (let i = 0; i < 10; i++) {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
     const iso = d.toISOString().slice(0, 10);
-    const isSunday = d.getDay() === 0;
+    // Closed on days outside the vet's published working days (Sundays by default).
+    const closed = workingDays?.length ? !workingDays.includes(WEEKDAY[d.getDay()]) : d.getDay() === 0;
     // Deterministic-but-varied appointment counts, 2..13.
-    const appts = isSunday ? 0 : 2 + ((seed * (i + 3) * 7) % 12);
+    const appts = closed ? 0 : 2 + ((seed * (i + 3) * 7) % 12);
     days.push({ dateIso: iso, appts, video });
   }
   return days;
@@ -45,7 +47,7 @@ function buildAvailability(seed: number, video: boolean): VetDayAvailability[] {
 /** Portfolio impact for a browsed vet — internally consistent from headline stats. */
 function portfolioImpact(vet: Vet): VetImpact {
   // A real account has no visit history to summarise yet.
-  const totalVisits = vet.userId ? 0 : vet.reviews;
+  const totalVisits = vet.userId ? (vet.jobsCompleted ?? 0) : vet.reviews;
   const animalsManaged = Math.round(totalVisits * 2.6);
   const farmersServiced = Math.max(1, Math.round(totalVisits * 0.35));
   // Split visits across service types; force the split to sum to totalVisits.
@@ -67,12 +69,14 @@ function portfolioImpact(vet: Vet): VetImpact {
 }
 
 export async function getVetProfile(id: number): Promise<VetProfile | undefined> {
-  // The live directory first, then admin-enlisted vets (created in-app).
-  const vet: Vet | undefined = (await findVet(id)) ?? (await getEnlistedVetById(id));
+  // The bookable network (directory + approved, branded vets), then the raw
+  // directory, then admin-enlisted vets (created in-app).
+  const vet: Vet | undefined =
+    (await getBookableVets().then((l) => l.find((v) => v.id === id)).catch(() => undefined)) ?? (await findVet(id)) ?? (await getEnlistedVetById(id));
   if (!vet) return undefined;
   return {
     ...vet,
-    availability: buildAvailability(id, vet.videoVisits ?? false),
+    availability: buildAvailability(id, vet.videoVisits ?? false, vet.workingDays),
     impact: portfolioImpact(vet),
   };
 }

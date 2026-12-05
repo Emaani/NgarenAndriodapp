@@ -134,6 +134,12 @@ export function rowToCallout(row: Row, farmerName: string | undefined): CalloutR
     mode: mode && MODES.includes(mode) ? mode : undefined,
     service: services as CalloutService | undefined,
     records: readDetail(notes, DETAIL_LABEL.records)?.split(',').map((r) => r.trim()).filter(Boolean),
+    uuid: String(row.id),
+    cancelled: String(row.status).toLowerCase() === 'cancelled' || undefined,
+    createdAtIso: row.created_at ? String(row.created_at) : undefined,
+    vetUserId: (row.preferred_vet_id as string | null) ?? undefined,
+    requesterId: (row.requester_id as string | null) ?? undefined,
+    vetName: readDetail(notes, BOOKING_LINE.acceptedBy) ?? readDetail(notes, DETAIL_LABEL.vet),
   };
 }
 
@@ -217,14 +223,56 @@ export async function submitCalloutToSupabase(payload: CalloutRequestPayload): P
  * Accepting assigns the booking to this vet, so it leaves other vets' lists.
  * Throws when nothing changed: RLS rejects an update by returning no rows.
  */
-export async function updateCalloutInSupabase(id: number, status: CalloutStatus): Promise<void> {
+export async function updateCalloutInSupabase(id: number, status: CalloutStatus, vetName?: string): Promise<void> {
   const uuid = uuidById.get(id);
   if (!uuid) throw new Error('Unknown booking');
   const userId = await currentUserId();
-  const patch = status === 'accepted' ? { status, preferred_vet_id: userId } : { status };
+  let patch: Row = { status };
+  if (status === 'accepted') {
+    patch = { status, preferred_vet_id: userId };
+    // The farmer's tracker shows who took the job, as an accept from the calendar does.
+    if (vetName) {
+      const { data: row } = await supabase.from('vet_support_requests').select('additional_notes').eq('id', uuid).maybeSingle();
+      const notes = withLine(withLine(row?.additional_notes, BOOKING_LINE.response, RESPONSE_TEXT.accepted), BOOKING_LINE.acceptedBy, vetName);
+      patch = { ...patch, additional_notes: notes };
+    }
+  }
   const { data, error } = await supabase.from('vet_support_requests').update(patch).eq('id', uuid).select('id');
   if (error) throw error;
   if (!data?.length) throw new Error('Booking not updated');
+  // Response time and dispatch history for the vet network (best-effort).
+  if (status === 'accepted' && userId) await recordAcceptance(uuid, userId);
+}
+
+const ACCEPT_ACTION = 'booking_accepted';
+
+/** Shares when a vet took a booking, so response times can be shown on vet profiles. */
+export async function recordAcceptance(bookingId: string, vetUserId: string): Promise<void> {
+  await supabase
+    .from('livestock_audit_log')
+    .insert({ actor_id: vetUserId, action_type: ACCEPT_ACTION, entity_type: 'booking', entity_id: bookingId, after: { bookingId, vetUserId, at: new Date().toISOString() } })
+    .then(() => undefined, () => undefined);
+}
+
+/** When each booking was accepted, by whom. */
+export async function getAcceptances(): Promise<Map<string, { vetUserId: string; at: string }>> {
+  try {
+    const { data } = await supabase
+      .from('livestock_audit_log')
+      .select('entity_id, after')
+      .eq('action_type', ACCEPT_ACTION)
+      .order('created_at', { ascending: true })
+      .limit(2000);
+    const out = new Map<string, { vetUserId: string; at: string }>();
+    for (const r of data ?? []) {
+      const a = r.after as { vetUserId?: string; at?: string } | null;
+      // The first acceptance counts; a re-accept after a reassignment does not reset it.
+      if (a?.vetUserId && a.at && typeof r.entity_id === 'string' && !out.has(r.entity_id)) out.set(r.entity_id, { vetUserId: a.vetUserId, at: a.at });
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
 }
 
 /* --------------------- calendar actions (Tester feedback 2026-11-07) --------------------- */
@@ -376,6 +424,7 @@ export async function setBookingStatus(uuid: string, response: 'accepted' | 'dec
   const { data, error } = await supabase.from('vet_support_requests').update(patch).eq('id', uuid).select('id');
   if (error) throw error;
   if (!data?.length) throw new Error('Booking not updated');
+  if (response === 'accepted' && userId) await recordAcceptance(uuid, userId);
   await publishSchedule({
     bookingId: uuid,
     date: row.preferred_date,
